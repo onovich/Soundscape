@@ -1,0 +1,1054 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Soundscape - 极简音乐社交空间</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@300;400;500&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0; padding: 0; overflow: hidden;
+            background-color: #f7f9fc;
+            font-family: 'Quicksand', sans-serif; color: #4a5568;
+            touch-action: none; user-select: none;
+        }
+        #gameCanvas { display: block; width: 100vw; height: 100vh; }
+        
+        /* UI 布局系统 */
+        #ui-layer {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; display: flex; flex-direction: column;
+            justify-content: space-between; z-index: 10;
+        }
+        .pointer-events-auto { pointer-events: auto; }
+        
+        /* 毛玻璃面板样式 */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.6);
+            backdrop-filter: blur(12px); border: 1px solid rgba(255,255,255,0.3);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+        }
+
+        /* 顶部模式切换 */
+        .mode-switch {
+            display: inline-flex; background: rgba(226, 232, 240, 0.5);
+            border-radius: 999px; padding: 4px;
+        }
+        .mode-btn {
+            padding: 6px 16px; border-radius: 999px; font-size: 0.875rem;
+            transition: all 0.3s ease; cursor: pointer; color: #64748b;
+        }
+        .mode-btn.active {
+            background: #475569; color: white; box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        /* 工具栏与按钮 */
+        .tool-btn {
+            transition: all 0.2s ease; cursor: pointer;
+            border: 2px solid transparent;
+        }
+        .tool-btn.active {
+            background-color: #4a5568; color: white; border-color: #4a5568;
+        }
+        .tool-btn:hover:not(.active) { background-color: #e2e8f0; }
+        
+        .eraser-active { cursor: crosshair !important; }
+
+        /* 轨道控制面板 */
+        #track-panel {
+            position: absolute; left: 20px; top: 50%; transform: translateY(-50%);
+            width: 220px; border-radius: 16px; transition: opacity 0.4s ease, transform 0.4s ease;
+        }
+        #track-panel.hidden-panel { opacity: 0; transform: translateY(-50%) translateX(-20px); pointer-events: none; }
+        
+        .track-row {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 8px 12px; border-bottom: 1px solid rgba(203, 213, 225, 0.3);
+        }
+        .track-row:last-child { border-bottom: none; }
+        .track-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 8px; }
+        .icon-btn { cursor: pointer; opacity: 0.6; transition: opacity 0.2s; font-size: 1.1rem; }
+        .icon-btn:hover { opacity: 1; }
+        .icon-btn.muted { color: #ef4444; opacity: 1; }
+
+        /* 底部传输控制栏 (播放器控制) */
+        #transport-panel {
+            position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+            border-radius: 999px; padding: 8px 24px; display: flex; gap: 16px;
+            align-items: center; transition: opacity 0.4s ease, transform 0.4s ease;
+        }
+        #transport-panel.hidden-panel { opacity: 0; transform: translate(-50%, 20px); pointer-events: none; }
+        
+        .t-btn {
+            width: 40px; height: 40px; border-radius: 50%; display: flex;
+            align-items: center; justify-content: center; cursor: pointer;
+            transition: all 0.2s; background: transparent; color: #475569; font-size: 1.2rem;
+        }
+        .t-btn:hover { background: #e2e8f0; }
+        .t-btn.recording { background: #fee2e2; color: #ef4444; animation: pulse 2s infinite; }
+        .t-btn.playing { background: #e0f2fe; color: #0284c7; }
+        
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+        }
+
+        /* 时间轴进度条 */
+        #timeline {
+            position: absolute; top: -10px; left: 0; width: 100%; height: 4px;
+            background: rgba(0,0,0,0.1); border-radius: 2px;
+        }
+        #timeline-progress { height: 100%; background: #475569; width: 0%; border-radius: 2px; transition: width 0.1s linear; }
+
+        /* 滑块定制 */
+        input[type=range] { -webkit-appearance: none; width: 80px; background: transparent; }
+        input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; height: 12px; width: 12px; border-radius: 50%; background: #475569; cursor: pointer; margin-top: -4px; }
+        input[type=range]::-webkit-slider-runnable-track { width: 100%; height: 4px; cursor: pointer; background: #cbd5e1; border-radius: 2px; }
+
+        #start-overlay { position: absolute; inset: 0; background-color: #f7f9fc; display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 50; transition: opacity 1s ease; }
+        .fade-out { opacity: 0; pointer-events: none !important; }
+    </style>
+</head>
+<body>
+
+    <!-- 启动屏幕 -->
+    <div id="start-overlay">
+        <h1 class="text-4xl font-light mb-4 tracking-widest text-slate-700">SOUNDSCAPE</h1>
+        <p class="text-slate-500 mb-8 font-light text-center px-4 max-w-md leading-relaxed">
+            一个安静的音乐角落。<br>
+            <b>禅模式：</b>与自然的随机声音共鸣。<br>
+            <b>录制模式：</b>创造并留存你自己的音景。<br>
+            带上耳机体验更佳。
+        </p>
+        <button id="start-btn" class="px-8 py-3 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-full transition-colors font-medium tracking-wide">
+            进入空间
+        </button>
+    </div>
+
+    <!-- 画布 -->
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <!-- 顶部控制区 -->
+        <div class="p-6 flex justify-between items-start pointer-events-auto w-full">
+            <div class="text-xl font-light tracking-widest text-slate-400">SOUNDSCAPE</div>
+            
+            <!-- 模式切换 -->
+            <div class="mode-switch shadow-sm">
+                <div class="mode-btn active" data-mode="zen">禅模式</div>
+                <div class="mode-btn" data-mode="record">录制模式</div>
+            </div>
+        </div>
+
+        <!-- 左侧：音轨面板 (仅录制模式显示) -->
+        <div id="track-panel" class="glass-panel hidden-panel pointer-events-auto">
+            <div class="p-3 border-b border-slate-200/50 text-xs font-semibold text-slate-500 tracking-wider">音轨控制</div>
+            <div id="tracks-container" class="p-2 space-y-1">
+                <!-- 动态生成音轨 UI -->
+            </div>
+            
+            <!-- 律动调节区 -->
+            <div class="p-3 border-t border-slate-200/50 bg-slate-50/50 rounded-b-2xl">
+                <div class="flex justify-between items-center mb-2">
+                    <span class="text-xs font-medium text-slate-600">律动 (BPM)</span>
+                    <button id="toggle-groove" class="text-xs px-2 py-1 bg-slate-200 rounded hover:bg-slate-300 transition-colors">开启</button>
+                </div>
+                <div class="flex items-center gap-2">
+                    <span class="text-xs text-slate-400">40</span>
+                    <input type="range" id="bpm-slider" min="40" max="100" value="65" class="flex-1">
+                    <span class="text-xs text-slate-400">100</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- 右下角：工具/乐器选择 -->
+        <div class="absolute right-6 bottom-24 flex flex-col gap-3 pointer-events-auto">
+            <!-- 乐器按钮使用简单的颜色圆点和文字表示 -->
+        </div>
+
+        <!-- 底部区域：工具栏 + 播放控制 -->
+        <div class="w-full pointer-events-auto pb-6 relative flex flex-col items-center">
+            
+            <!-- 乐器/工具选择栏 -->
+            <div class="glass-panel flex space-x-2 p-2 rounded-full shadow-sm mb-4">
+                <button class="tool-btn active px-4 py-2 rounded-full text-sm font-medium focus:outline-none flex items-center gap-2" data-tool="ripple">
+                    <div class="w-2 h-2 rounded-full bg-blue-400"></div> 涟漪
+                </button>
+                <button class="tool-btn px-4 py-2 rounded-full text-sm font-medium focus:outline-none flex items-center gap-2" data-tool="chimes">
+                    <div class="w-2 h-2 rounded-full bg-slate-400"></div> 风铃
+                </button>
+                <button class="tool-btn px-4 py-2 rounded-full text-sm font-medium focus:outline-none flex items-center gap-2" data-tool="woodfish">
+                    <div class="w-2 h-2 rounded-full bg-amber-600"></div> 木鱼
+                </button>
+                <button class="tool-btn px-4 py-2 rounded-full text-sm font-medium focus:outline-none flex items-center gap-2" data-tool="frog">
+                    <div class="w-2 h-2 rounded-full bg-green-500"></div> 青蛙
+                </button>
+                <button class="tool-btn px-4 py-2 rounded-full text-sm font-medium focus:outline-none flex items-center gap-2" data-tool="cricket">
+                    <div class="w-2 h-2 rounded-full bg-lime-400"></div> 蟋蟀
+                </button>
+                <button class="tool-btn px-4 py-2 rounded-full text-sm font-medium focus:outline-none flex items-center gap-2" data-tool="wind">
+                    <div class="w-2 h-2 rounded-full bg-gray-300"></div> 风声
+                </button>
+                <!-- 橡皮擦工具 -->
+                <div class="w-px h-6 bg-slate-300 mx-1 self-center"></div>
+                <button class="tool-btn px-4 py-2 rounded-full text-sm font-medium focus:outline-none flex items-center gap-2 text-red-500" data-tool="eraser" title="擦除录制的音符">
+                    🧹 局部擦除
+                </button>
+            </div>
+
+            <!-- 播放控制栏 (仅录制模式显示) -->
+            <div id="transport-panel" class="glass-panel hidden-panel relative">
+                <div id="timeline"><div id="timeline-progress"></div></div>
+                <div class="text-xs text-slate-400 w-12 text-right" id="time-display">0.0s</div>
+                
+                <button class="t-btn" id="btn-reverse" title="倒放">◀️</button>
+                <button class="t-btn" id="btn-rewind" title="快退">⏪</button>
+                <button class="t-btn" id="btn-stop" title="停止">⏹️</button>
+                <button class="t-btn" id="btn-play" title="播放/暂停">▶️</button>
+                <button class="t-btn" id="btn-forward" title="快进">⏩</button>
+                
+                <div class="w-px h-6 bg-slate-300 mx-2"></div>
+                
+                <button class="t-btn" id="btn-record" title="录制">🔴</button>
+            </div>
+            
+            <div id="hint-text" class="text-center opacity-60 text-sm font-light mt-2 pointer-events-none">
+                【禅模式】点击或滑动感受声音，倾听自然的随机回响
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let width, height;
+
+        // 系统状态
+        let appMode = 'zen'; // 'zen' 禅模式, 'record' 录制模式
+        let currentTool = 'ripple';
+        let isSystemReady = false;
+
+        // 录音机状态 (空间序列器)
+        const TransportState = { STOPPED: 0, PLAYING: 1, PAUSED: 2, RECORDING: 3, REVERSING: 4 };
+        let transState = TransportState.STOPPED;
+        let playTime = 0; // 当前播放时间 (秒)
+        let maxRecordTime = 10; // 默认最大时间，会随录制动态扩展
+        let lastFrameTime = 0;
+        let playSpeed = 1;
+
+        // 音轨数据结构定义
+        const TrackConfig = {
+            ripple:  { name: '涟漪', color: '#60a5fa', hasUI: true },
+            chimes:  { name: '风铃', color: '#94a3b8', hasUI: true },
+            woodfish:{ name: '木鱼', color: '#d97706', hasUI: true },
+            frog:    { name: '青蛙', color: '#22c55e', hasUI: true },
+            cricket: { name: '蟋蟀', color: '#a3e635', hasUI: true },
+            wind:    { name: '风声', color: '#d1d5db', hasUI: true }
+        };
+
+        // 实际音轨数据存储
+        let tracksData = {};
+        for (let key in TrackConfig) {
+            tracksData[key] = {
+                muted: false,
+                events: [] // { time, action: 'hit'|'start'|'stop', x, y, data: {} }
+            };
+        }
+
+        // 视觉实体列表
+        let entities = []; 
+        let chimesObjects = [];
+        
+        // --- 音频引擎 (Tone.js) 设置 ---
+        let reverb, delay, autoFilter;
+        let synths = {}; // 存储所有合成器
+        let grooveKick, grooveHat, grooveLoop;
+        let windNoise, windLFO;
+        const scale = ['C4', 'D4', 'E4', 'G4', 'A4', 'C5', 'D5', 'E5', 'G5', 'A5', 'C6'];
+
+        function resize() {
+            width = window.innerWidth; height = window.innerHeight;
+            canvas.width = width; canvas.height = height;
+            if (chimesObjects.length > 0) initChimesVisuals();
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // 辅助函数：引入微小的随机性，让声音更生动
+        function jitter(value, amount = 0.05) { return value * (1 + (Math.random() - 0.5) * amount); }
+
+        async function initAudio() {
+            await Tone.start();
+            
+            // 1. 全局效果器：保持 Chill 的空间感，但稍微缩短时间避免多轨时浑浊
+            reverb = new Tone.Reverb({ decay: 4, preDelay: 0.1, wet: 0.5 }).toDestination();
+            await reverb.generate();
+            delay = new Tone.FeedbackDelay("8n", 0.3).connect(reverb); delay.wet.value = 0.2;
+            Tone.Destination.volume.value = -3;
+
+            // 2. 涟漪 (柔和的电钢/钟声)
+            synths.ripple = new Tone.PolySynth(Tone.FMSynth, {
+                harmonicity: 3, modulationIndex: 5,
+                oscillator: { type: "sine" },
+                envelope: { attack: 0.05, decay: 0.5, sustain: 0.1, release: 2 },
+                modulation: { type: "triangle" },
+                volume: -8
+            }).connect(delay);
+
+            // 3. 风铃 (清脆金属)
+            synths.chimes = new Tone.PolySynth(Tone.MetalSynth, {
+                frequency: 250, envelope: { attack: 0.001, decay: 1.5, release: 0.2 },
+                harmonicity: 5.1, modulationIndex: 32, resonance: 4000, octaves: 1.5, volume: -14
+            }).connect(delay);
+
+            // 4. 木鱼 (短促、厚实、带共鸣的打击乐) - 改用 PolySynth 允许多重发声避免冲突
+            synths.woodfish = new Tone.PolySynth(Tone.MembraneSynth, {
+                pitchDecay: 0.02, octaves: 2,
+                oscillator: { type: "sine" },
+                envelope: { attack: 0.001, decay: 0.15, sustain: 0, release: 0.1 },
+                volume: -2
+            }).connect(reverb);
+
+            // 5. 青蛙 (低频 FM 扫频产生“哇”声) - 改用 PolySynth 允许多重发声避免冲突
+            synths.frog = new Tone.PolySynth(Tone.FMSynth, {
+                harmonicity: 0.5, modulationIndex: 15,
+                oscillator: { type: "sawtooth" },
+                envelope: { attack: 0.05, decay: 0.2, sustain: 0, release: 0.1 },
+                modulation: { type: "square" },
+                modulationEnvelope: { attack: 0.05, decay: 0.2, sustain: 0, release: 0.1 },
+                volume: -10
+            }).connect(reverb);
+
+            // 6. 蟋蟀 (高频带颤音的短促声音) - 改用 PolySynth 允许多重发声避免冲突
+            synths.cricket = new Tone.PolySynth(Tone.Synth, {
+                oscillator: { type: "pulse", width: 0.2 },
+                envelope: { attack: 0.01, decay: 0.05, sustain: 0, release: 0.01 },
+                volume: -18
+            });
+            // 给蟋蟀加一个快速的颤音效果模拟翅膀摩擦
+            const tremolo = new Tone.Tremolo(40, 0.8).start().connect(reverb);
+            synths.cricket.connect(tremolo);
+
+            // 7. 风声 (粉红噪声 + 低通滤波器)
+            autoFilter = new Tone.Filter({ type: "lowpass", frequency: 300, rolloff: -24 }).connect(reverb);
+            windNoise = new Tone.Noise("pink").connect(autoFilter);
+            windNoise.volume.value = -Infinity; // 初始静音
+            windNoise.start();
+            // LFO 控制滤波器频率产生阵风感
+            windLFO = new Tone.LFO(0.2, 300, 1000).start();
+            windLFO.connect(autoFilter.frequency);
+
+            // 8. 律动 (底鼓和踩镲)
+            grooveKick = new Tone.MembraneSynth({
+                pitchDecay: 0.05, octaves: 3,
+                envelope: { attack: 0.001, decay: 0.4, sustain: 0, release: 1 }, volume: -8
+            }).connect(reverb);
+            grooveHat = new Tone.NoiseSynth({
+                noise: { type: "white" },
+                envelope: { attack: 0.005, decay: 0.05, sustain: 0 }, volume: -16
+            }).connect(reverb);
+            
+            setupGrooveLoop();
+            initChimesVisuals();
+            buildTrackUI();
+            isSystemReady = true;
+        }
+
+        // 律动节拍器设置
+        let isGrooveActive = false;
+        let edgeFlashOpacity = 0;
+        function setupGrooveLoop() {
+            let step = 0;
+            grooveLoop = new Tone.Loop((time) => {
+                if (!isGrooveActive) return;
+                // Chill 的节奏：轻柔的 4/4 拍底鼓
+                if (step % 4 === 0) {
+                    grooveKick.triggerAttackRelease("C1", "8n", time, jitter(0.6, 0.2));
+                    edgeFlashOpacity = 0.1;
+                }
+                // 偶尔的踩镲
+                if (step % 2 !== 0 && Math.random() > 0.4) {
+                    grooveHat.triggerAttackRelease("16n", time, jitter(0.3, 0.4));
+                }
+                step = (step + 1) % 16;
+            }, "16n");
+            Tone.Transport.bpm.value = 65; // 默认较慢，更 Chill
+            Tone.Transport.start();
+        }
+
+        
+        // 涟漪
+        class Ripple {
+            constructor(x, y, colorStr, isOthers = false) {
+                this.x = x; this.y = y; this.radius = 0;
+                this.maxRadius = (isOthers ? 100 : 150) + Math.random() * 50;
+                this.speed = 1 + Math.random() * 1.5; this.opacity = 1;
+                this.color = colorStr; this.isDead = false;
+            }
+            update() {
+                this.radius += this.speed;
+                this.opacity = 1 - (this.radius / this.maxRadius);
+                if (this.opacity <= 0) this.isDead = true;
+            }
+            draw(ctx) {
+                if (this.isDead) return;
+                ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.strokeStyle = `rgba(${this.color}, ${this.opacity})`;
+                ctx.lineWidth = 1.5; ctx.stroke();
+            }
+        }
+
+        // 木鱼视觉 (扩散的菱形)
+        class WoodfishVisual {
+            constructor(x, y) {
+                this.x = x; this.y = y; this.size = 5; this.maxSize = 80;
+                this.opacity = 0.8; this.isDead = false;
+            }
+            update() {
+                this.size += 3; this.opacity -= 0.03;
+                if (this.opacity <= 0) this.isDead = true;
+            }
+            draw(ctx) {
+                if (this.isDead) return;
+                ctx.save(); ctx.translate(this.x, this.y);
+                ctx.beginPath();
+                ctx.moveTo(0, -this.size); ctx.lineTo(this.size, 0);
+                ctx.lineTo(0, this.size); ctx.lineTo(-this.size, 0);
+                ctx.closePath();
+                ctx.strokeStyle = `rgba(217, 119, 6, ${this.opacity})`; // amber-600
+                ctx.lineWidth = 2; ctx.stroke();
+                ctx.restore();
+            }
+        }
+
+        // 青蛙视觉 (波动的圆环群)
+        class FrogVisual {
+            constructor(x, y) {
+                this.x = x; this.y = y; this.age = 0; this.isDead = false;
+            }
+            update() {
+                this.age += 1; if (this.age > 40) this.isDead = true;
+            }
+            draw(ctx) {
+                if (this.isDead) return;
+                let alpha = 1 - (this.age / 40);
+                ctx.strokeStyle = `rgba(34, 197, 94, ${alpha})`; // green-500
+                ctx.lineWidth = 3;
+                for(let i=1; i<=3; i++) {
+                    ctx.beginPath();
+                    let r = this.age * 1.5 + i * 15;
+                    // 加入一点形变模拟蛙鸣的震动
+                    let wobble = Math.sin(this.age * 0.5 + i) * 3;
+                    ctx.arc(this.x, this.y, r + wobble, 0, Math.PI * 2);
+                    ctx.stroke();
+                }
+            }
+        }
+
+        // 蟋蟀视觉 (跳跃的小火花)
+        class CricketVisual {
+            constructor(x, y) {
+                this.x = x; this.y = y; this.age = 0; this.isDead = false;
+                this.sparks = Array.from({length: 4}, () => ({
+                    dx: (Math.random()-0.5)*30, dy: (Math.random()-0.5)*30
+                }));
+            }
+            update() {
+                this.age++; if(this.age > 20) this.isDead = true;
+            }
+            draw(ctx) {
+                if(this.isDead) return;
+                let alpha = 1 - (this.age/20);
+                ctx.fillStyle = `rgba(163, 230, 53, ${alpha})`; // lime-400
+                this.sparks.forEach(s => {
+                    ctx.beginPath();
+                    ctx.arc(this.x + s.dx*(this.age/5), this.y + s.dy*(this.age/5), 2, 0, Math.PI*2);
+                    ctx.fill();
+                });
+            }
+        }
+
+        // 风铃物理线段
+        class ChimeLine {
+            constructor(x, index) {
+                this.index = index;
+                this.baseX = x; this.baseY = 40; 
+                this.length = height * 0.3 + Math.random() * (height * 0.4); 
+                this.currentAngle = 0; this.velocity = 0;
+                this.damping = 0.96; this.stiffness = 0.015;
+                this.note = scale[Math.floor(Math.random() * scale.length)];
+                this.hitTimer = 0;
+            }
+            hit(force, skipSound = false) {
+                this.velocity += force * 0.03;
+                this.hitTimer = 20;
+                if (!skipSound && !tracksData.chimes.muted) {
+                    // 加入极小的随机偏移，防止同帧内多个风铃被同时触发时发生时间重叠崩溃
+                    let playTime = Tone.now() + Math.random() * 0.005;
+                    synths.chimes.triggerAttackRelease(this.note, "8n", playTime, jitter(0.8, 0.3));
+                }
+            }
+            update() {
+                let force = -this.currentAngle * this.stiffness;
+                this.velocity += force; this.velocity *= this.damping;
+                this.currentAngle += this.velocity;
+                if (this.hitTimer > 0) this.hitTimer--;
+            }
+            draw(ctx) {
+                let endX = this.baseX + Math.sin(this.currentAngle) * this.length;
+                let endY = this.baseY + Math.cos(this.currentAngle) * this.length;
+                ctx.beginPath(); ctx.moveTo(this.baseX, this.baseY); ctx.lineTo(endX, endY);
+                ctx.strokeStyle = this.hitTimer > 0 ? `rgba(148, 163, 184, 0.8)` : `rgba(203, 213, 225, 0.5)`;
+                ctx.lineWidth = this.hitTimer > 0 ? 2 : 1;
+                ctx.stroke();
+                ctx.beginPath(); ctx.arc(endX, endY, 5, 0, Math.PI * 2);
+                ctx.fillStyle = this.hitTimer > 0 ? '#94a3b8' : '#e2e8f0'; ctx.fill();
+            }
+        }
+
+        function initChimesVisuals() {
+            chimesObjects = [];
+            let numChimes = 12; let spacing = width / (numChimes + 1);
+            for(let i = 1; i <= numChimes; i++) chimesObjects.push(new ChimeLine(i * spacing, i-1));
+        }
+
+        // 风的视觉表现 (流线)
+        let windParticles = [];
+        let isWindActive = false;
+        let windIntensity = 0; // 0 to 1
+
+        function updateWindVisuals(ctx) {
+            if (isWindActive && Math.random() < windIntensity * 0.5) {
+                windParticles.push({
+                    x: Math.random() < 0.5 ? -50 : width + 50,
+                    y: Math.random() * height,
+                    vx: (Math.random() * 10 + 5) * (Math.random() < 0.5 ? 1 : -1) * windIntensity,
+                    vy: (Math.random() - 0.5) * 2,
+                    life: 1, maxLife: 1
+                });
+            }
+            for (let i = windParticles.length - 1; i >= 0; i--) {
+                let p = windParticles[i];
+                p.x += p.vx; p.y += p.vy; p.life -= 0.01;
+                if (p.life <= 0 || p.x < -100 || p.x > width + 100) { windParticles.splice(i, 1); continue; }
+                
+                ctx.beginPath();
+                ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 3, p.y - p.vy * 3);
+                ctx.strokeStyle = `rgba(209, 213, 219, ${p.life * 0.5})`; // gray-300
+                ctx.lineWidth = 2; ctx.stroke();
+            }
+        }
+
+        
+        function parseColorStr(rgbStr) { return rgbStr; } // helper for ripple
+
+        function triggerInstrument(inst, x, y, options = {}) {
+            const { isPlayback = false, forceData = null } = options;
+            
+            // 如果在播放且该轨道被静音，则只显示微弱视觉，不发声
+            const isMuted = tracksData[inst].muted;
+            
+            // 获取当前的音频上下文时间，加入极小的随机偏移 (0~5毫秒)
+            // 彻底防止在同一帧(如快进、倒放或同时触发多个音符时)发生时间线冲突
+            const now = Tone.now() + Math.random() * 0.005;
+            
+            switch(inst) {
+                case 'ripple':
+                    let noteIndex = Math.floor((1 - (y / height)) * scale.length);
+                    noteIndex = Math.max(0, Math.min(scale.length - 1, noteIndex));
+                    let note = forceData?.note || scale[noteIndex];
+                    let r = Math.floor((x / width) * 100) + 100;
+                    let color = `${r}, 180, 220`; // 蓝色系
+                    
+                    if (!isMuted) synths.ripple.triggerAttackRelease(note, "8n", now, jitter(0.6));
+                    entities.push(new Ripple(x, y, color, false));
+                    
+                    // 返回供录制的数据
+                    return { note };
+
+                case 'woodfish':
+                    // 音高在 E4 到 C5 之间微变
+                    let pitch = forceData?.pitch || (Math.random() > 0.5 ? "E4" : "G4");
+                    if (!isMuted) synths.woodfish.triggerAttackRelease(pitch, "16n", now, jitter(0.8, 0.1));
+                    entities.push(new WoodfishVisual(x, y));
+                    return { pitch };
+
+                case 'frog':
+                    let frogPitch = forceData?.pitch || "G2";
+                    if (!isMuted) synths.frog.triggerAttackRelease(frogPitch, "8n", now, jitter(0.7, 0.2));
+                    entities.push(new FrogVisual(x, y));
+                    return { pitch: frogPitch };
+
+                case 'cricket':
+                    let crkPitch = forceData?.pitch || "C6";
+                    if (!isMuted) synths.cricket.triggerAttackRelease(crkPitch, "32n", now, jitter(0.5, 0.4));
+                    entities.push(new CricketVisual(x, y));
+                    return { pitch: crkPitch };
+                    
+                case 'chimes':
+                    // 仅当直接点击时使用（滑动在 pointerMove 中处理）
+                    if (forceData && forceData.index !== undefined) {
+                        if (chimesObjects[forceData.index]) {
+                            chimesObjects[forceData.index].hit(forceData.force, isMuted);
+                        }
+                    }
+                    return null; // chimes 主要靠滑动触发
+            }
+            return null;
+        }
+
+
+        
+        // 记录事件
+        function recordEvent(inst, action, x, y, data = {}) {
+            if (appMode !== 'record' || transState !== TransportState.RECORDING) return;
+            tracksData[inst].events.push({
+                time: playTime,
+                action: action,
+                x: x, y: y,
+                data: data
+            });
+            // 保持事件按时间排序 (理论上是顺序的，但防万一)
+            tracksData[inst].events.sort((a, b) => a.time - b.time);
+            maxRecordTime = Math.max(maxRecordTime, playTime + 1); // 自动延长画布
+            updateTimelineUI();
+        }
+
+        // 播放事件段 [startTime, endTime]
+        function playEventsInWindow(start, end, direction) {
+            // 遍历所有未静音的轨道
+            for (let trackName in tracksData) {
+                // 如果不仅是静音，为了视觉效果，即使静音也会执行视觉渲染（在 triggerInstrument 里拦截声音）
+                const track = tracksData[trackName];
+                
+                track.events.forEach(ev => {
+                    // 检查事件是否落在当前帧的时间窗口内
+                    let shouldPlay = false;
+                    if (direction > 0 && ev.time >= start && ev.time < end) shouldPlay = true;
+                    if (direction < 0 && ev.time <= start && ev.time > end) shouldPlay = true; // 倒放时 start > end
+
+                    if (shouldPlay) {
+                        if (trackName === 'wind') {
+                            // 风声是连续的
+                            if (ev.action === 'start') { isWindActive = true; windNoise.volume.rampTo(-10, 0.5); }
+                            if (ev.action === 'move') { windIntensity = ev.data.intensity; }
+                            if (ev.action === 'stop') { isWindActive = false; windNoise.volume.rampTo(-Infinity, 1); }
+                        } else if (trackName === 'chimes') {
+                            triggerInstrument('chimes', ev.x, ev.y, { isPlayback: true, forceData: ev.data });
+                        } else {
+                            if (ev.action === 'hit') {
+                                triggerInstrument(trackName, ev.x, ev.y, { isPlayback: true, forceData: ev.data });
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        // --- 空间橡皮擦功能 ---
+        function eraseEventsNear(x, y) {
+            const eraseRadius = 40; // 擦除半径
+            let erasedCount = 0;
+            // 遍历所有轨道（或者只擦除当前未静音的）
+            for (let trackName in tracksData) {
+                const track = tracksData[trackName];
+                // 过滤掉距离小于 radius 的事件
+                const initialLength = track.events.length;
+                track.events = track.events.filter(ev => {
+                    // 对于风声等没有明确点坐标的，或者距离较远的保留
+                    if (ev.x === undefined || ev.y === undefined) return true;
+                    const dx = ev.x - x; const dy = ev.y - y;
+                    const dist = Math.sqrt(dx*dx + dy*dy);
+                    return dist > eraseRadius;
+                });
+                erasedCount += (initialLength - track.events.length);
+            }
+            
+            // 视觉反馈：在擦除位置画一个快速消散的红圈
+            if (erasedCount > 0) {
+                let eVisual = new Ripple(x, y, "239, 68, 68", false); // red-500
+                eVisual.maxRadius = eraseRadius; eVisual.speed = 4;
+                entities.push(eVisual);
+            }
+        }
+
+
+        
+        function animate(time) {
+            requestAnimationFrame(animate);
+            if (!isSystemReady) return;
+
+            // 1. 处理时间轴与录音播放逻辑
+            let now = performance.now() / 1000; // 秒
+            let dt = lastFrameTime ? now - lastFrameTime : 0;
+            lastFrameTime = now;
+
+            // 限制最大 dt 防止切后台后回来突变
+            if (dt > 0.1) dt = 0.016; 
+
+            if (appMode === 'record') {
+                if (transState === TransportState.PLAYING || transState === TransportState.RECORDING || transState === TransportState.REVERSING) {
+                    
+                    let prevTime = playTime;
+                    
+                    // 如果在录制且到达末尾，扩展时间
+                    if (transState === TransportState.RECORDING && playTime > maxRecordTime - 2) {
+                        maxRecordTime += 5; 
+                    }
+
+                    playTime += dt * playSpeed;
+                    
+                    // 边界处理
+                    if (playTime < 0) {
+                        playTime = 0;
+                        if (transState === TransportState.REVERSING) transState = TransportState.PAUSED; // 倒放到头暂停
+                    }
+                    if (playTime > maxRecordTime && transState !== TransportState.RECORDING) {
+                        playTime = 0; // 循环播放
+                        prevTime = -0.01;
+                    }
+
+                    // 触发时间窗口内的事件
+                    playEventsInWindow(prevTime, playTime, playSpeed);
+                    updateTimelineUI();
+                }
+            } else {
+                // 禅模式：模拟其他玩家的随机事件
+                if (Math.random() < 0.003) {
+                    let rx = Math.random() * width; let ry = Math.random() * height;
+                    if (currentTool === 'ripple') triggerInstrument('ripple', rx, ry);
+                    else if (currentTool === 'chimes' && chimesObjects.length > 0) {
+                        let idx = Math.floor(Math.random() * chimesObjects.length);
+                        chimesObjects[idx].hit((Math.random() - 0.5) * 40);
+                        entities.push(new Ripple(chimesObjects[idx].baseX, height/2, "203, 213, 225", true));
+                    }
+                }
+            }
+
+            // 2. 渲染视觉画面
+            // 使用带透明度的清屏，产生拖尾效果，增加 Chill 感
+            ctx.fillStyle = 'rgba(247, 249, 252, 0.35)'; // slate-50 近似
+            ctx.fillRect(0, 0, width, height);
+
+            // 绘制节拍律动边缘闪烁
+            if (edgeFlashOpacity > 0) {
+                ctx.fillStyle = `rgba(148, 163, 184, ${edgeFlashOpacity})`;
+                ctx.fillRect(0, 0, width, height);
+                edgeFlashOpacity -= 0.005;
+            }
+
+            // 更新并绘制风铃
+            chimesObjects.forEach(chime => { chime.update(); chime.draw(ctx); });
+
+            // 更新绘制风效
+            updateWindVisuals(ctx);
+
+            // 更新绘制所有实体 (涟漪、木鱼等)
+            for (let i = entities.length - 1; i >= 0; i--) {
+                let entity = entities[i];
+                entity.update(); entity.draw(ctx);
+                if (entity.isDead) entities.splice(i, 1);
+            }
+
+            // 如果处于擦除模式，在鼠标位置绘制一个光标提示
+            if (currentTool === 'eraser' && isDragging) {
+                ctx.beginPath(); ctx.arc(lastMouseX, lastMouseY, 40, 0, Math.PI*2);
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.1)'; ctx.fill();
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.3)'; ctx.stroke();
+            }
+        }
+
+
+        
+        let isDragging = false;
+        let lastMouseX = 0; let lastMouseY = 0;
+
+        function handlePointerDown(e) {
+            if (!isSystemReady || e.target.closest('.pointer-events-auto')) return; 
+            
+            const x = e.clientX || (e.touches && e.touches[0].clientX);
+            const y = e.clientY || (e.touches && e.touches[0].clientY);
+            if (x === undefined) return;
+
+            isDragging = true; lastMouseX = x; lastMouseY = y;
+
+            if (currentTool === 'eraser') {
+                eraseEventsNear(x, y);
+                return;
+            }
+
+            if (currentTool === 'wind') {
+                isWindActive = true;
+                windNoise.volume.rampTo(-10, 0.5);
+                recordEvent('wind', 'start', x, y);
+                return;
+            }
+
+            // 点按类乐器触发
+            if (['ripple', 'woodfish', 'frog', 'cricket'].includes(currentTool)) {
+                let data = triggerInstrument(currentTool, x, y);
+                if (data) recordEvent(currentTool, 'hit', x, y, data);
+            }
+        }
+
+        function handlePointerMove(e) {
+            if (!isSystemReady || !isDragging) return;
+            const x = e.clientX || (e.touches && e.touches[0].clientX);
+            const y = e.clientY || (e.touches && e.touches[0].clientY);
+            if (x === undefined) return;
+
+            let dx = x - lastMouseX; let dy = y - lastMouseY;
+            let speed = Math.sqrt(dx*dx + dy*dy);
+
+            if (currentTool === 'eraser') {
+                eraseEventsNear(x, y);
+            } else if (currentTool === 'wind') {
+                // 根据滑动速度改变风的强度和音量
+                windIntensity = Math.min(1, speed / 20);
+                windLFO.frequency.value = 0.2 + windIntensity * 2;
+                windNoise.volume.rampTo(-20 + windIntensity * 15, 0.1); // -20 到 -5 dB
+                recordEvent('wind', 'move', x, y, { intensity: windIntensity });
+            } else if (currentTool === 'chimes') {
+                // 划过风铃检测
+                chimesObjects.forEach((chime, idx) => {
+                    let chimeCurrentX = chime.baseX + Math.sin(chime.currentAngle) * chime.length;
+                    if (Math.abs(x - chimeCurrentX) < 30 && y > chime.baseY && y < chime.baseY + chime.length + 50) {
+                        if (chime.hitTimer < 10) { // 防连击
+                            let force = dx * 1.5;
+                            chime.hit(force);
+                            recordEvent('chimes', 'hit', x, y, { index: idx, force: force });
+                        }
+                    }
+                });
+            }
+
+            lastMouseX = x; lastMouseY = y;
+        }
+
+        function handlePointerUp() {
+            isDragging = false;
+            if (currentTool === 'wind' && isWindActive) {
+                isWindActive = false;
+                windNoise.volume.rampTo(-Infinity, 1);
+                recordEvent('wind', 'stop', lastMouseX, lastMouseY);
+            }
+        }
+
+        window.addEventListener('mousedown', handlePointerDown);
+        window.addEventListener('mousemove', handlePointerMove);
+        window.addEventListener('mouseup', handlePointerUp);
+        window.addEventListener('touchstart', handlePointerDown, {passive: false});
+        window.addEventListener('touchmove', handlePointerMove, {passive: false});
+        window.addEventListener('touchend', handlePointerUp);
+
+
+
+        // 工具栏切换
+        document.querySelectorAll('.tool-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const tool = e.currentTarget.dataset.tool;
+                currentTool = tool;
+                document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active'));
+                e.currentTarget.classList.add('active');
+                
+                // 橡皮擦鼠标样式
+                if(tool === 'eraser') canvas.classList.add('eraser-active');
+                else canvas.classList.remove('eraser-active');
+            });
+        });
+
+        // 模式切换
+        const trackPanel = document.getElementById('track-panel');
+        const transportPanel = document.getElementById('transport-panel');
+        const hintText = document.getElementById('hint-text');
+
+        document.querySelectorAll('.mode-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const mode = e.target.dataset.mode;
+                if (mode === appMode) return;
+                
+                appMode = mode;
+                document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+                e.target.classList.add('active');
+
+                if (mode === 'record') {
+                    trackPanel.classList.remove('hidden-panel');
+                    transportPanel.classList.remove('hidden-panel');
+                    hintText.innerText = "【录制模式】选择乐器，点击底部红点开始录制你的音景";
+                } else {
+                    trackPanel.classList.add('hidden-panel');
+                    transportPanel.classList.add('hidden-panel');
+                    hintText.innerText = "【禅模式】点击或滑动感受声音，倾听自然的随机回响";
+                    // 退出录制模式时停止播放
+                    stopTransport();
+                }
+            });
+        });
+
+        // 音轨 UI 构建
+        function buildTrackUI() {
+            const container = document.getElementById('tracks-container');
+            container.innerHTML = '';
+            for (let key in TrackConfig) {
+                if (!TrackConfig[key].hasUI) continue;
+                const tr = TrackConfig[key];
+                const html = `
+                    <div class="track-row" data-track="${key}">
+                        <div class="flex items-center">
+                            <div class="track-dot" style="background-color: ${tr.color}"></div>
+                            <span class="text-sm text-slate-600">${tr.name}</span>
+                        </div>
+                        <div class="flex gap-3">
+                            <span class="icon-btn mute-btn" title="静音">🔊</span>
+                            <span class="icon-btn clear-btn" title="清空此轨">🗑️</span>
+                        </div>
+                    </div>
+                `;
+                container.insertAdjacentHTML('beforeend', html);
+            }
+
+            // 绑定音轨按钮事件
+            document.querySelectorAll('.mute-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const row = e.target.closest('.track-row');
+                    const trackId = row.dataset.track;
+                    tracksData[trackId].muted = !tracksData[trackId].muted;
+                    if (tracksData[trackId].muted) {
+                        e.target.innerText = '🔇';
+                        e.target.classList.add('muted');
+                    } else {
+                        e.target.innerText = '🔊';
+                        e.target.classList.remove('muted');
+                    }
+                });
+            });
+
+            document.querySelectorAll('.clear-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const trackId = e.target.closest('.track-row').dataset.track;
+                    tracksData[trackId].events = [];
+                    // 简单的视觉反馈
+                    e.target.innerText = '✓';
+                    setTimeout(() => e.target.innerText = '🗑️', 1000);
+                });
+            });
+        }
+
+        // 律动控制
+        const toggleGrooveBtn = document.getElementById('toggle-groove');
+        const bpmSlider = document.getElementById('bpm-slider');
+        
+        toggleGrooveBtn.addEventListener('click', () => {
+            isGrooveActive = !isGrooveActive;
+            if (isGrooveActive) {
+                toggleGrooveBtn.classList.add('bg-slate-600', 'text-white');
+                toggleGrooveBtn.classList.remove('bg-slate-200');
+                toggleGrooveBtn.innerText = '关闭';
+            } else {
+                toggleGrooveBtn.classList.remove('bg-slate-600', 'text-white');
+                toggleGrooveBtn.classList.add('bg-slate-200');
+                toggleGrooveBtn.innerText = '开启';
+            }
+        });
+
+        bpmSlider.addEventListener('input', (e) => {
+            Tone.Transport.bpm.rampTo(parseInt(e.target.value), 0.5);
+        });
+
+        // --- 播放器控制 (Transport) ---
+        
+        const btnPlay = document.getElementById('btn-play');
+        const btnStop = document.getElementById('btn-stop');
+        const btnRecord = document.getElementById('btn-record');
+        const btnRev = document.getElementById('btn-reverse');
+        const btnFwd = document.getElementById('btn-forward');
+        const btnRwd = document.getElementById('btn-rewind');
+        const progressEl = document.getElementById('timeline-progress');
+        const timeDisplay = document.getElementById('time-display');
+
+        function updateTransportUI() {
+            document.querySelectorAll('.t-btn').forEach(b => b.classList.remove('playing', 'recording'));
+            if (transState === TransportState.PLAYING) btnPlay.classList.add('playing');
+            if (transState === TransportState.RECORDING) btnRecord.classList.add('recording');
+            if (transState === TransportState.REVERSING) btnRev.classList.add('playing');
+            
+            btnPlay.innerText = (transState === TransportState.PLAYING || transState === TransportState.RECORDING) ? '⏸️' : '▶️';
+        }
+
+        function updateTimelineUI() {
+            if (maxRecordTime === 0) return;
+            const percent = (playTime / maxRecordTime) * 100;
+            progressEl.style.width = `${Math.min(100, Math.max(0, percent))}%`;
+            timeDisplay.innerText = playTime.toFixed(1) + 's';
+        }
+
+        function stopTransport() {
+            transState = TransportState.STOPPED;
+            playTime = 0; playSpeed = 1;
+            if(isWindActive) { isWindActive = false; windNoise.volume.rampTo(-Infinity, 0.5); }
+            updateTransportUI(); updateTimelineUI();
+        }
+
+        btnPlay.addEventListener('click', () => {
+            if (transState === TransportState.PLAYING || transState === TransportState.RECORDING || transState === TransportState.REVERSING) {
+                transState = TransportState.PAUSED;
+            } else {
+                transState = TransportState.PLAYING;
+                playSpeed = 1;
+            }
+            updateTransportUI();
+        });
+
+        btnStop.addEventListener('click', stopTransport);
+
+        btnRecord.addEventListener('click', () => {
+            if (transState === TransportState.RECORDING) {
+                transState = TransportState.PLAYING; // 停止录制转为播放
+            } else {
+                transState = TransportState.RECORDING;
+                playSpeed = 1;
+                if(playTime >= maxRecordTime - 0.1) playTime = 0; // 如果在末尾则从头录
+            }
+            updateTransportUI();
+        });
+
+        btnFwd.addEventListener('click', () => {
+            if(transState !== TransportState.STOPPED) playSpeed = 2.0;
+        });
+        
+        btnRwd.addEventListener('click', () => {
+            // 点击快退，时间往前跳跃 2 秒
+            playTime = Math.max(0, playTime - 2);
+            updateTimelineUI();
+        });
+
+        btnRev.addEventListener('click', () => {
+            if (transState === TransportState.REVERSING) {
+                transState = TransportState.PLAYING; playSpeed = 1;
+            } else {
+                transState = TransportState.REVERSING; playSpeed = -1; // 倒放速度设为 -1
+            }
+            updateTransportUI();
+        });
+
+        // 启动流程
+        document.getElementById('start-btn').addEventListener('click', async () => {
+            const btn = document.getElementById('start-btn');
+            btn.innerText = "连接空间中..."; btn.disabled = true;
+            try {
+                await initAudio();
+                document.getElementById('start-overlay').classList.add('fade-out');
+                lastFrameTime = performance.now() / 1000;
+                requestAnimationFrame(animate);
+            } catch (err) {
+                console.error(err);
+                btn.innerText = "音频初始化失败，请重试"; btn.disabled = false;
+            }
+        });
+
+    </script>
+</body>
+</html>
